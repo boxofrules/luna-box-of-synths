@@ -247,6 +247,41 @@ describe('the panel link (chat)', () => {
   });
 });
 
+describe('did the design finish', () => {
+  const sentKey = '3|box|old reply';
+  const reply = { i: 4, who: 'box', text: 'new reply' };
+  const old = { i: 3, who: 'box', text: 'old reply' };
+  const base = { body: { busy: false, lines: [old] }, sentKey, sawWork: true, sentTime: 1000, now: 3000, stalledPolls: 0 };
+  const state = (over) => logic.designState({ ...base, ...over });
+
+  it('is done when a new synth reply stands with nothing pending', () => {
+    expect(state({ body: { busy: false, lines: [old, reply] } })).toBe('done');
+  });
+
+  it('keeps waiting while the plug-in is busy or offering takes', () => {
+    expect(state({ body: { busy: true, lines: [old] }, stalledPolls: 5 })).toBe('waiting');
+    expect(state({ body: { busy: false, lines: [old], takes: { takes: [{ name: 'A' }] } }, stalledPolls: 5 })).toBe('waiting');
+  });
+
+  it('fails after being busy only when it has stopped with no reply on two polls in a row', () => {
+    expect(state({ stalledPolls: 1 })).toBe('waiting'); // one poll can land before the reply line
+    expect(state({ stalledPolls: 2 })).toBe('failed');
+    expect(state({ body: { busy: false, lines: [old, reply] }, stalledPolls: 2 })).toBe('done'); // the reply wins
+  });
+
+  it('fails when it never shows busy and nothing comes back in 8 s', () => {
+    expect(state({ sawWork: false, now: 1000 + 8000 })).toBe('waiting');
+    expect(state({ sawWork: false, now: 1000 + 8001 })).toBe('failed');
+    // a reply that is not the sent line counts as done even though busy was never seen
+    expect(state({ sawWork: false, body: { busy: false, lines: [old, reply] }, now: 20000 })).toBe('done');
+  });
+
+  it('gives up after 120 s, even while busy', () => {
+    expect(state({ body: { busy: true, lines: [old] }, now: 1000 + 120_000 })).toBe('waiting');
+    expect(state({ body: { busy: true, lines: [old] }, now: 1000 + 120_001 })).toBe('failed');
+  });
+});
+
 describe('output', () => {
   it('finds Output and clamps what it writes', async () => {
     const writes = [];
