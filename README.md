@@ -9,16 +9,16 @@ Box Of Synths beside the LUNA timeline. Put it on a track, play with its macros 
 of the synth, chat to design sounds, and load your saved sounds, without opening the plug-in
 window.
 
-![Box Of Synths for LUNA](docs/Box-Of-Synths-for-LUNA-0.5.0.png)
+![Box Of Synths for LUNA](docs/Box-Of-Synths-for-LUNA-0.5.1.png)
 
 ## Download
 
-**[Box-Of-Synths-for-LUNA-0.5.0.lunaaddon](https://github.com/boxofrules/luna-box-of-synths/releases/latest)**
+**[Box-Of-Synths-for-LUNA-0.5.1.lunaaddon](https://github.com/boxofrules/luna-box-of-synths/releases/latest)**
 from the latest release, with its user guide (PDF).
 
 ## Needs
 
-- LUNA 3.1.1 or later on macOS.
+- LUNA 3.1.1 or later on macOS or Windows.
 - [Box Of Synths](https://boxofsynths.com). The synth's controls and the chat need Box Of Synths
   1.1 or later; with 1.0 you get the track, your sounds and Output.
 
@@ -26,6 +26,11 @@ from the latest release, with its user guide (PDF).
 
 Double-click the `.lunaaddon`, or open it in LUNA. It appears under **Add Ons > Browsers > Box Of
 Synths**. If it does not, quit LUNA and open it again.
+
+Installed Box Of Synths while LUNA was open? Quit LUNA and open it again: a rescan does not pick
+up a new plug-in. If the panel says LUNA has found Box Of Synths but not scanned it, click **Scan it
+now**. Not installed yet? **Get Box Of Synths** takes you to it. The first time LUNA loads the synth
+can take a while; the panel says it is loading.
 
 ## What it does
 
@@ -80,7 +85,8 @@ npx ua-builder pack       # build the .lunaaddon
 | `tests/` | Vitest, with a fixture shaped like a real LUNA session |
 | `brand/` | The Box Of Synths mark and the fonts |
 
-Not tested on Windows yet.
+Tested on macOS. On Windows 11 with LUNA 3.1.2 it finds, scans and loads the synth and shows its
+controls; the rest has not been gone through there yet.
 
 ## Licence
 

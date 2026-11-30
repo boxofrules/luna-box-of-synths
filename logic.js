@@ -18,22 +18,71 @@ const SynthsLogic = {
   },
 
   /**
-   * The editions LUNA offers for an instrument slot, preferred first. Asks LUNA directly rather
-   * than `luna.plugins.load()`, which can sit on 20 second timeouts.
+   * Other ids LUNA lists the editions under, found by name: the VST3s (`com.<vendor>.vst3.<class id
+   * in hex>`), which is all LUNA on Windows has. Filled by installedIds.
+   */
+  OTHER_IDS: {},
+
+  /**
+   * The editions LUNA offers for an instrument slot, preferred first: the full edition before Free,
+   * and for each the AU (the format measured on macOS) before any other format with the same name.
+   * Asks LUNA directly rather than `luna.plugins.load()`, which can sit on 20 second timeouts.
    */
   async installedIds(luna) {
     const rows = await luna.plugins.query({ insertType: 'instrument' });
     const offered = new Set(rows.map((r) => r.pluginId));
-    return SynthsLogic.PLUGIN_IDS.filter((id) => offered.has(id));
+    const ids = [];
+    for (const au of SynthsLogic.PLUGIN_IDS) {
+      const name = SynthsLogic.NAMES[au];
+      if (offered.has(au)) ids.push(au);
+      for (const row of rows) {
+        if (row.pluginId === au || String(row.name ?? '').trim().toLowerCase() !== name.toLowerCase()) continue;
+        SynthsLogic.OTHER_IDS[row.pluginId] = name;
+        ids.push(row.pluginId);
+      }
+    }
+    return ids;
+  },
+
+  /**
+   * How long to wait for LUNA to load the synth. The first load on Windows took 13 s on
+   * 30 Nov 2026 (LUNA 3.1.2, Windows 11), past the SDK's 10 s default.
+   */
+  LOAD_TIMEOUT_MS: 90_000,
+
+  /** Where to get the synth. */
+  DOWNLOAD_URL: 'https://boxofsynths.com',
+
+  /**
+   * Box Of Synths files LUNA has found on disk but not scanned, so it does not offer them yet:
+   * [{ path, sdkType }]. LUNA on Windows leaves every new VST3 in `scan_state: "new"` until a scan
+   * runs (measured 30 Nov 2026, LUNA 3.1.2 on Windows 11).
+   */
+  async unscanned(luna) {
+    const node = await luna.raw.get('/plugin_manager', { levels: 2, flatvalue: true, commands: false });
+    const files = node?.children ?? [];
+    return files
+      .map((f) => f.properties ?? {})
+      .filter((f) => /^Box Of Synths( Free)?\.(vst3|component)$/i.test(String(f.name ?? '')) && f.scan_state !== 'scanned')
+      .map((f) => ({ path: f.path, sdkType: f.sdk_type }));
+  },
+
+  /** Asks LUNA to scan just these files (from unscanned). */
+  async scan(luna, files) {
+    const byType = new Map();
+    for (const f of files) byType.set(f.sdkType, [...(byType.get(f.sdkType) ?? []), f.path]);
+    const sdk_types = [...byType].map(([sdk_type, filter]) => ({ sdk_type, scan_type: 'detect_and_scan_new_or_changed', filter }));
+    await luna.raw.post('/plugin_manager/rescan', { sdk_types });
   },
 
   isOurs(pluginId) {
-    return SynthsLogic.PLUGIN_IDS.includes(String(pluginId ?? ''));
+    const id = String(pluginId ?? '');
+    return SynthsLogic.PLUGIN_IDS.includes(id) || id in SynthsLogic.OTHER_IDS;
   },
 
   /** The display name for a plug-in id. The slot's own `pluginName` is null on instrument slots. */
   nameFor(pluginId) {
-    return SynthsLogic.NAMES[pluginId] ?? 'Box Of Synths';
+    return SynthsLogic.NAMES[pluginId] ?? SynthsLogic.OTHER_IDS[pluginId] ?? 'Box Of Synths';
   },
 
   /**
@@ -52,7 +101,8 @@ const SynthsLogic = {
     if (!slot) return { kind: 'audio', track };
     const pluginId = slot.pluginId.value;
     if (!SynthsLogic.isOurs(pluginId)) return { kind: 'empty', track, slot, other: slot.isEmpty ? null : pluginId };
-    if (slot.pluginError.value || slot.loaded?.value === false) return { kind: 'failed', track, slot, code: slot.pluginError.value ?? 'not_loaded', pluginId };
+    if (slot.pluginError.value) return { kind: 'failed', track, slot, code: slot.pluginError.value, pluginId };
+    if (slot.loaded?.value === false) return { kind: 'loading', track, slot, pluginId };
     return { kind: 'ready', track, slot, pluginId };
   },
 
@@ -67,8 +117,10 @@ const SynthsLogic = {
     if (!slot) throw Object.assign(new Error(SynthsLogic.loadErrorText({ code: 'not_instrument' })), { code: 'not_instrument' });
     if (slot.pluginError.value) await slot.clear().catch(() => {});
     try {
-      await slot.setPlugin(pluginId);
+      await slot.setPlugin(pluginId, { timeoutMs: SynthsLogic.LOAD_TIMEOUT_MS });
     } catch (e) {
+      // Still loading: leave it, and the panel shows it loading until LUNA says it has.
+      if (e instanceof Luna.RequestTimeout && !slot.pluginError.value) return slot;
       await slot.clear().catch(() => {});
       throw Object.assign(new Error(SynthsLogic.loadErrorText(e, pluginId)), { code: e.code, cause: e });
     }
@@ -118,9 +170,9 @@ const SynthsLogic = {
     const name = SynthsLogic.nameFor(pluginId);
     switch (e?.code) {
       case 'mixer.audio_unit_error':
-        return `LUNA could not open ${name}. Reinstall it from boxofsynths.com, rescan plug-ins in LUNA, then try again.`;
+        return `LUNA could not open ${name}. Reinstall it from boxofsynths.com, then quit and reopen LUNA.`;
       case 'mixer.missing_plug-in':
-        return `LUNA cannot find ${name}. Install it, rescan plug-ins in LUNA, then try again.`;
+        return `LUNA cannot find ${name}. Install it from boxofsynths.com, then quit and reopen LUNA.`;
       case 'not_instrument':
         return 'This is not an instrument track. Make a new Box Of Synths track instead.';
       default:

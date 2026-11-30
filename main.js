@@ -52,15 +52,22 @@ async function renderTrack() {
   const track = pinned ?? session?.focusedTrack.value;
   paintScope(track);
   void paintTrackMenu(track);
-  for (const id of ['put', 'new-track', 'editor']) $(id).hidden = true;
+  for (const id of ['put', 'new-track', 'editor', 'scan', 'get-synth']) $(id).hidden = true;
   $('output-row').hidden = true;
   void renderSynth(undefined);
   if (!session) {
     say($('track-message'), 'Open a session in LUNA.');
     return;
   }
-  if (!pluginIds.length) {
-    say($('track-message'), 'LUNA does not list Box Of Synths. Install it from boxofsynths.com and rescan plug-ins in LUNA.', true);
+  if (!pluginIds.length && !(await refreshPluginIds())) {
+    unscannedFiles = await L.unscanned(luna).catch(() => []);
+    if (unscannedFiles.length) {
+      say($('track-message'), 'LUNA has found Box Of Synths but has not scanned it yet.', true);
+      $('scan').hidden = false;
+    } else {
+      say($('track-message'), 'LUNA does not list Box Of Synths yet. Install it, then quit and reopen LUNA: a rescan does not pick up a new plug-in.', true);
+      $('get-synth').hidden = false;
+    }
     return;
   }
   try {
@@ -86,6 +93,10 @@ async function renderTrack() {
       say($('track-message'), current.other ? 'This track has another instrument on it.' : 'No instrument on this track yet.');
       $('put').hidden = false;
       $('put').textContent = current.other ? `Replace it with ${L.nameFor(pluginIds[0])}` : `Put ${L.nameFor(pluginIds[0])} on this track`;
+      break;
+    case 'loading':
+      say($('track-message'), 'LUNA is loading Box Of Synths. The first time can take a while.');
+      trackReleases.push(current.slot.loaded.onChange(scheduleTrack));
       break;
     case 'failed':
       say($('track-message'), L.loadErrorText({ code: current.code }, current.pluginId), true);
@@ -871,6 +882,42 @@ $('editor').onclick = () => {
   (slot.editorOpen.value ? slot.closeEditor() : slot.openEditor()).catch((e) => say($('track-message'), e.message, true));
 };
 
+let unscannedFiles = []; // Box Of Synths files LUNA found but has not scanned
+
+$('scan').onclick = async () => {
+  $('scan').disabled = true;
+  say($('track-message'), 'LUNA is scanning Box Of Synths.');
+  try {
+    await L.scan(luna, unscannedFiles);
+    for (let i = 0; i < 20 && !(await refreshPluginIds()); i++) await new Promise((r) => setTimeout(r, 1000));
+  } catch (e) {
+    say($('track-message'), `LUNA did not scan Box Of Synths: ${e.code ?? e.message}.`, true);
+    return;
+  } finally {
+    $('scan').disabled = false;
+  }
+  scheduleTrack();
+};
+
+$('get-synth').onclick = () => {
+  luna.gui.openUrl(L.DOWNLOAD_URL).catch(() => window.open(L.DOWNLOAD_URL, '_blank'));
+};
+
+/**
+ * Asks LUNA again which editions it lists, for when Box Of Synths was missing at start. True when
+ * it lists one now, and then the sounds load too.
+ */
+async function refreshPluginIds() {
+  try {
+    pluginIds = await L.installedIds(luna);
+  } catch {
+    return false;
+  }
+  if (!pluginIds.length) return false;
+  void loadSounds();
+  return true;
+}
+
 // ---------------------------------------------------------------- sounds
 
 async function loadSounds() {
@@ -921,6 +968,10 @@ function renderSounds() {
 function pick(sound) {
   return run(`Loading ${sound.name}`, async () => {
     let slot = current.kind === 'ready' ? current.slot : undefined;
+    if (current.kind === 'loading') {
+      await current.slot.waitForPlugin(L.LOAD_TIMEOUT_MS);
+      slot = current.slot;
+    }
     if (!slot && current.kind === 'empty' && !current.other) slot = await L.putOnTrack(current.track, pluginIds[0]);
     if (!slot) {
       let track;
@@ -993,6 +1044,10 @@ async function connect() {
   } catch (e) {
     say($('track-message'), `LUNA did not list its instruments: ${e.code ?? e.message}.`, true);
   }
+  // Ask again when the panel comes back into view, in case LUNA lists Box Of Synths now.
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible' && !pluginIds.length) scheduleTrack();
+  });
   await luna.sessions.ready();
   const rebind = () => void bindSession().catch(() => {});
   luna.sessions.focused.onChange(rebind);
