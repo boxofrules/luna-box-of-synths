@@ -573,8 +573,9 @@ function section({ key, title, meta, className, colour, defaultOpen, build, head
 
 // ---------------------------------------------------------------- the chat (Box Of Synths 1.1.0's panel link)
 
-const chat = { link: undefined, slot: undefined, mode: 'generate', waiting: false, sentKey: '', sawWork: false, sentTime: 0, openedWindow: false, sig: '' };
-const lineKey = (l) => (l ? `${l.i}|${l.who}|${l.text}` : '');
+const chat = { link: undefined, slot: undefined, mode: 'generate', waiting: false, sentKey: '', sawWork: false, sentTime: 0, stalledPolls: 0, failed: false, openedWindow: false, sig: '' };
+const lineKey = (l) => SynthsLogic.lineKey(l);
+const FAILED_TEXT = 'Box Of Synths could not finish that design. Its window says why; nothing has changed.';
 
 /** Start talking to the plug-in on `slot` through its Panel link parameter; stops with the section. */
 function startChat(slot, linkControl) {
@@ -623,22 +624,25 @@ function paintChat(body) {
   const last = lines[lines.length - 1];
   const sig = `${body.total}|${lineKey(last)}|${body.busy}|${chat.waiting}|${(body.takes?.takes ?? []).map((t) => t.name).join('/')}`;
   $('chat-meta').textContent = [body.sound, body.method && L.sentence(String(body.method))].filter(Boolean).join(' · ');
-  // the reply to what the panel sent has landed: give the window back if the panel opened it. Generate starts
-  // a fresh conversation (line numbers restart), so the test is: the synth was seen at work (designing, or
-  // offering takes), and now a new synth line stands last with nothing pending.
+  // the reply to what the panel sent has landed: give the window back if the panel opened it, and only then.
+  // A design that fails leaves no reply line (the plug-in shows its error in its own window), so a stall is
+  // read from /chat, and the window stays open for the user to read it.
   const takesOn = Array.isArray(body.takes?.takes) && body.takes.takes.length > 0;
   if (chat.waiting) {
     if (body.busy || takesOn) chat.sawWork = true;
-    // a new synth line, nothing pending, and not a fresh conversation's opening line (Generate's reset)
-    const done = !body.busy && !takesOn && last?.who === 'box' && lineKey(last) !== chat.sentKey && (chat.sawWork || last.i > 0);
-    if (done || Date.now() - chat.sentTime > 120000) {
+    const args = { body, sentKey: chat.sentKey, sawWork: chat.sawWork };
+    chat.stalledPolls = SynthsLogic.designPending(args) === 'stalled' ? chat.stalledPolls + 1 : 0;
+    const state = SynthsLogic.designState({ ...args, sentTime: chat.sentTime, now: Date.now(), stalledPolls: chat.stalledPolls });
+    if (state !== 'waiting') {
       chat.waiting = false;
-      if (chat.openedWindow) {
-        chat.openedWindow = false;
-        void chat.slot?.closeEditor().catch(() => {});
-      }
+      if (state === 'done' && chat.openedWindow) void chat.slot?.closeEditor().catch(() => {});
+      chat.openedWindow = false;
+      chat.failed = state === 'failed';
     }
   }
+  // a design the panel gave up on can still land (the synth was asking the user something first): the reply wins
+  if (chat.failed && SynthsLogic.designPending({ body, sentKey: chat.sentKey, sawWork: true }) !== 'stalled') chat.failed = false;
+  if (chat.failed) say($('chat-message'), FAILED_TEXT, true);
   if (sig === chat.sig) return;
   chat.sig = sig;
   const list = $('chat-lines');
@@ -743,6 +747,8 @@ async function sendChat() {
       field.value = '';
       chat.waiting = true;
       chat.sawWork = false;
+      chat.stalledPolls = 0;
+      chat.failed = false;
       chat.sentKey = lineKey(lastBefore);
       chat.sentTime = Date.now();
       say(msg, '');

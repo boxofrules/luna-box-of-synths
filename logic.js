@@ -49,6 +49,9 @@ const SynthsLogic = {
    * 30 Nov 2026 (LUNA 3.1.2, Windows 11), past the SDK's 10 s default.
    */
   LOAD_TIMEOUT_MS: 90_000,
+  /** A sent design that never shows busy and gets no reply in this long has failed; any design is given up on after the longer one. */
+  DESIGN_NO_START_MS: 8000,
+  DESIGN_GIVE_UP_MS: 120_000,
 
   /** Where to get the synth. */
   DOWNLOAD_URL: 'https://boxofsynths.com',
@@ -385,6 +388,44 @@ const SynthsLogic = {
   parseLink(text) {
     const m = /^bos-link 1 (\d{2,5}) ([0-9a-f]{40})$/.exec(String(text ?? '').trim());
     return m ? { base: `http://127.0.0.1:${m[1]}`, secret: m[2] } : undefined;
+  },
+
+  /** One chat line as a comparable key; the same text the panel keeps as `sentKey`. */
+  lineKey(l) {
+    return l ? `${l.i}|${l.who}|${l.text}` : '';
+  },
+
+  /**
+   * 'working' while busy or offering takes, 'done' for a new synth reply, else 'stalled': the plug-in has
+   * stopped and no reply stands. One poll can land between "busy ended" and "reply added", so the caller
+   * counts stalled polls in a row. `{ body, sentKey, sawWork }`.
+   */
+  designPending({ body, sentKey, sawWork }) {
+    const lines = Array.isArray(body?.lines) ? body.lines : [];
+    const last = lines[lines.length - 1];
+    const takesOn = Array.isArray(body?.takes?.takes) && body.takes.takes.length > 0;
+    if (body?.busy || takesOn) return 'working';
+    // a new synth line, and not a fresh conversation's opening line (Generate restarts the numbers)
+    if (last?.who === 'box' && SynthsLogic.lineKey(last) !== sentKey && (sawWork || last.i > 0)) return 'done';
+    return 'stalled';
+  },
+
+  /**
+   * What to do about a design the panel sent: 'done' (the reply landed), 'failed' (it stopped with no reply,
+   * or took too long), or 'waiting'. The plug-in has no failure field, so a failure is read from /chat:
+   * it was busy and now is not with no reply on two polls in a row (`stalledPolls`, this poll included), or it
+   * never showed busy and nothing came back in 8 s (a design refused at once, such as a missing key).
+   * `sawWork` should already count this poll's busy or takes. `{ body, sentKey, sawWork, sentTime, now, stalledPolls }`.
+   */
+  designState({ body, sentKey, sawWork, sentTime, now, stalledPolls }) {
+    const pending = SynthsLogic.designPending({ body, sentKey, sawWork });
+    if (pending === 'done') return 'done';
+    if (now - sentTime > SynthsLogic.DESIGN_GIVE_UP_MS) return 'failed';
+    if (pending === 'stalled') {
+      if (sawWork && stalledPolls >= 2) return 'failed';
+      if (!sawWork && now - sentTime > SynthsLogic.DESIGN_NO_START_MS) return 'failed';
+    }
+    return 'waiting';
   },
 
   /** Ask the plug-in's panel link. Resolves to { status, body }. */
