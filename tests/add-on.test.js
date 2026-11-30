@@ -34,6 +34,41 @@ describe('which edition', () => {
     expect(await logic.installedIds((await connected({ editions: [] })).luna)).toEqual([]);
   });
 
+  it('finds the VST3s by name, as LUNA on Windows lists only those, and keeps the AU first', async () => {
+    const VST3_FULL = 'com.box_of_rules.vst3.ABCDEF0123456789ABCDEF0123456789';
+    const VST3_FREE = 'com.box_of_rules.vst3.0123456789ABCDEF0123456789ABCDEF';
+    const withVst3 = async (editions) => {
+      const engine = new Luna.MockEngine();
+      fixture.setup(engine, { editions });
+      engine.addPlugin(VST3_FULL, { name: 'Box Of Synths', manufacturer: 'Box of Rules', effectType: 'instrument' });
+      engine.addPlugin(VST3_FREE, { name: 'Box Of Synths Free', manufacturer: 'Box of Rules', effectType: 'instrument' });
+      await engine.settled();
+      return Luna.connect({ port_: engine.port() });
+    };
+    expect(await logic.installedIds(await withVst3([]))).toEqual([VST3_FULL, VST3_FREE]);
+    expect(await logic.installedIds(await withVst3([fixture.FULL, fixture.FREE]))).toEqual([fixture.FULL, VST3_FULL, fixture.FREE, VST3_FREE]);
+    expect(logic.isOurs(VST3_FULL)).toBe(true);
+    expect(logic.nameFor(VST3_FREE)).toBe('Box Of Synths Free');
+    expect(logic.isOurs('com.other.vst3.00')).toBe(false);
+  });
+
+  it('finds a Box Of Synths file LUNA has not scanned, and scans only that one', async () => {
+    const engine = new Luna.MockEngine();
+    fixture.setup(engine, { editions: [] });
+    const posted = [];
+    engine.addNode('/plugin_manager', { properties: { scanning: false }, commands: { rescan: (data) => (posted.push(data), null) } });
+    const file = (n, name, state) => engine.addNode(`/plugin_manager/${n}`, { properties: { sdk_type: 'vst3', path: `C:\\VST3\\${name}`, name, scan_state: state } });
+    file(1, 'Box Of Bass.vst3', 'new');
+    file(2, 'Box Of Synths.vst3', 'new');
+    file(3, 'Box Of Synths Free.vst3', 'scanned');
+    await engine.settled();
+    const luna = await Luna.connect({ port_: engine.port() });
+    const files = await logic.unscanned(luna);
+    expect(files).toEqual([{ path: 'C:\\VST3\\Box Of Synths.vst3', sdkType: 'vst3' }]);
+    await logic.scan(luna, files);
+    expect(posted).toEqual([{ sdk_types: [{ sdk_type: 'vst3', scan_type: 'detect_and_scan_new_or_changed', filter: ['C:\\VST3\\Box Of Synths.vst3'] }] }]);
+  });
+
   it('names the plug-in from its id, since the slot does not', () => {
     expect(logic.nameFor(fixture.FULL)).toBe('Box Of Synths');
     expect(logic.nameFor(fixture.FREE)).toBe('Box Of Synths Free');
@@ -45,6 +80,18 @@ describe('the track', () => {
     const { track } = await connected();
     expect((await logic.trackState(undefined)).kind).toBe('none');
     expect((await logic.trackState(track('Vocal'))).kind).toBe('audio');
+  });
+
+  it('sees a synth LUNA is still loading as loading, not failed (13 s first load on Windows)', async () => {
+    const { engine, session } = await connected();
+    const { track, slot } = await logic.newSynthTrack(session, fixture.FULL);
+    engine.setValue(slot.path, 'external_sdk_instance_id', null);
+    await engine.settled();
+    expect(slot.loaded.value).toBe(false);
+    expect((await logic.trackState(track)).kind).toBe('loading');
+    engine.setValue(slot.path, 'plugin_error', 'mixer.audio_unit_error');
+    await engine.settled();
+    expect((await logic.trackState(track)).kind).toBe('failed');
   });
 
   it('makes a Box Of Synths track and sees it as ready', async () => {
