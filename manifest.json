@@ -2,7 +2,7 @@
     "package_name": "Box Of Synths",
     "id": "com.boxofrules.luna_box_of_synths",
     "title": "Box Of Synths",
-    "version": "0.5.1",
+    "version": "0.5.2",
     "manufacturer": "Box Of Rules",
     "description": "Box Of Synths beside the timeline: put it on a track, play with its macros and every section of the synth, chat to design sounds, and load your saved sounds.",
     "sdk_version": "3.1.1.44",

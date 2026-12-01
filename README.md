@@ -13,7 +13,7 @@ window.
 
 ## Download
 
-**[Box-Of-Synths-for-LUNA-0.5.1.lunaaddon](https://github.com/boxofrules/luna-box-of-synths/releases/latest)**
+**[Box-Of-Synths-for-LUNA-0.5.2.lunaaddon](https://github.com/boxofrules/luna-box-of-synths/releases/latest)**
 from the latest release, with its user guide (PDF).
 
 ## Needs

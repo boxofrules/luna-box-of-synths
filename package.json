@@ -1,7 +1,7 @@
 {
   "name": "luna-box-of-synths",
   "private": true,
-  "version": "0.5.1",
+  "version": "0.5.2",
   "type": "module",
   "description": "Box Of Synths for LUNA, a LUNA add-on built with @uaudio/luna-builder-sdk",
   "scripts": {
